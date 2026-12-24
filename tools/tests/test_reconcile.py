@@ -182,6 +182,29 @@ class ExecuteTest(unittest.TestCase):
         self.assertNotIn("snapshot", res)
         self.assertTrue(all(m == "GET" for m, _ in client.calls))
 
+    def test_private_atomic_and_lock(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d)
+            path, old, sentinel = state / "data", state / "data.tmp", state / "sentinel"
+            sentinel.write_text("untouched")
+            old.write_text("old")
+            old.chmod(0o644)
+            for symlink in (False, True):
+                if symlink:
+                    old.unlink()
+                    old.symlink_to(sentinel)
+                r.atomic(path, {"ok": True})
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(path.read_text()), {"ok": True})
+                self.assertEqual(sentinel.read_text(), "untouched")
+            with self.assertRaises(TypeError):
+                r.atomic(path, object())
+            self.assertEqual(list(state.glob("data.*.tmp")), [])
+            with mock.patch.object(sys, "argv", ["ledger-reconcile.py", "--state-dir", d]), \
+                    mock.patch.object(r, "Client", return_value=FakeClient([])), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(r.main(), 0)
+            self.assertEqual((state / "reconcile.lock").stat().st_mode & 0o777, 0o600)
+
     def test_snapshot_is_private(self):
         rows = CASES["plans"][1]["records"]
         client = FakeClient(rows)

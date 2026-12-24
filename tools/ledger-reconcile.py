@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -74,11 +75,14 @@ def fingerprint(rows):
 
 def atomic(path,data):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    temp=path.with_name(path.name+'.tmp')
-    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
-    with os.fdopen(fd,'w') as f:
-        json.dump(data,f,ensure_ascii=False,indent=2);f.write('\n');f.flush();os.fsync(f.fileno())
-    os.replace(temp,path)
+    fd,temp=tempfile.mkstemp(dir=path.parent,prefix=path.name+'.',suffix='.tmp')
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8') as f:
+            os.fchmod(fd,0o600)
+            json.dump(data,f,ensure_ascii=False,indent=2);f.write('\n');f.flush();os.fsync(f.fileno())
+        os.replace(temp,path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
 
 def audit(state,event,**details):
     fd=os.open(state/'audit.jsonl',os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600)
@@ -155,7 +159,9 @@ def main():
     parser.add_argument('--state-dir',type=Path,default=STATE)
     args=parser.parse_args();state=args.state_dir
     state.mkdir(parents=True,exist_ok=True,mode=0o700)
-    with open(state/'reconcile.lock','a') as lock:
+    fd=os.open(state/'reconcile.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,'a+') as lock:
+        os.fchmod(fd,0o600)
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             print(json.dumps({'ok':True,'skipped':'another reconciliation holds the lock'}));return 0

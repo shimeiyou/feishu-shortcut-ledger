@@ -757,7 +757,7 @@
    ]
   },
   {
-   "why": "invalid life amount is not checked",
+   "why": "invalid life amount",
    "records": [
     {
      "record_id": "b1",
@@ -793,7 +793,7 @@
      }
     }
    ],
-   "expect": []
+   "error": true
   },
   {
    "why": "duplicate monthly transfer",

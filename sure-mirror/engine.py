@@ -5,8 +5,7 @@ report_exit only writes its stderr line.
 """
 from __future__ import annotations
 
-import datetime as dt
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
@@ -16,10 +15,7 @@ from sure import SureApiError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for common/
 from common import ledger_core  # noqa: E402
-from common.ledger_core import text  # noqa: E402  (shared with tools/ledger-reconcile.py)
-
-
-TZ = dt.timezone(dt.timedelta(hours=8))
+from common.ledger_core import TZ, local_time, text  # noqa: E402
 
 
 BIZ_INCOME_CATS = {"项目收入", "服务收入"}
@@ -39,27 +35,21 @@ LIFE_EXPENSE_CATS = {"餐饮", "日常", "购物", "居住", "交通", "医疗",
 
 
 def parse_amount(v) -> Decimal:
-    if isinstance(v, bool) or v is None or v == "":
-        raise ValueError("Missing amount")
-    try:
-        n = Decimal(str(v))
-    except InvalidOperation:
-        raise ValueError("Invalid amount") from None
-    if not n.is_finite() or n != n.quantize(Decimal(".01")):
-        raise ValueError("Amount precision exceeds 2 decimals")
-    return n.quantize(Decimal(".01"))
+    return ledger_core.amount(v)
 
 
 def is_zero_amount(record: dict) -> bool:
-    """收支 parses to 0: normalize_record skips such rows on purpose, so they are not counted as invalid."""
+    """Only an otherwise valid zero row may be skipped silently."""
+    f = record.get("fields") or {}
     try:
-        return parse_amount(record.get("fields", {}).get("收支")) == 0
+        local_time(f.get("时间"))
+        return text(f.get("账本")).strip() in ("生意", "生活") and parse_amount(f.get("收支")) == 0
     except ValueError:
         return False
 
 
 def is_auto_transfer(record: dict) -> bool:
-    f = record.get("fields", {})
+    f = record.get("fields") or {}
     return (
         text(f.get("账本")).strip() == "生活"
         and text(f.get("分类")).strip() == "生意结余"
@@ -138,7 +128,7 @@ def new_stats() -> dict:
 
 
 def apply_changes(client, normalized: list[dict], known: dict[str, dict], *, prune: bool, force_prune: bool, persist,
-                  stats: dict | None = None, written: set[str] | None = None) -> dict:
+                  present_ids: set[str] | None = None, stats: dict | None = None, written: set[str] | None = None) -> dict:
     """Mirror normalized Feishu records into Sure.
 
     `known` is persisted after every successful write, so a crash or error at any point
@@ -153,7 +143,7 @@ def apply_changes(client, normalized: list[dict], known: dict[str, dict], *, pru
     stats = new_stats() if stats is None else stats
     written = set() if written is None else written
     stats.update(unchanged=0, prune_blocked=False, prune_empty=False, prune_stale=0, prune_failed=0)  # per-pass; the rest only grows
-    seen: set[str] = set()
+    seen = set(present_ids or ())
 
     def remember(rid: str, item: dict, tx_id: str) -> None:
         known[rid] = {"sure_tx_id": tx_id, "account_id": item["account_id"], "fingerprint": item["fingerprint"]}
@@ -165,11 +155,17 @@ def apply_changes(client, normalized: list[dict], known: dict[str, dict], *, pru
         seen.add(rid)
         prev = known.get(rid) or {}
         tx_id = prev.get("sure_tx_id")
-        if tx_id and prev.get("fingerprint") == item["fingerprint"]:
+        moved = bool(prev.get("account_id") and prev["account_id"] != item["account_id"])
+        if not moved and tx_id and prev.get("fingerprint") == item["fingerprint"]:
             if rid not in written:  # written earlier this run, before a retry: not unchanged
                 stats["unchanged"] += 1
             continue
-        moved = bool(tx_id and prev.get("account_id") and prev["account_id"] != item["account_id"])
+        replacing = moved
+        if moved and not tx_id:
+            # Replay the old deduplication key to get the ID even if the POST response was lost.
+            old = dict(item["payload"], account_id=prev["account_id"])
+            tx_id = client.request("POST", "/api/v1/transactions", {"transaction": old})["id"]
+            replacing = client.last_status == 200  # 201 means the original POST never landed
         if tx_id and not moved:
             body = patch_body(item)
             try:
@@ -188,13 +184,23 @@ def apply_changes(client, normalized: list[dict], known: dict[str, dict], *, pru
             del known[rid]  # old entry is gone: a failed POST below must not leave a mapping that looks unchanged
             persist()
             written.add(rid)
-        res = client.request("POST", "/api/v1/transactions", {"transaction": item["payload"]})
+        # An account alone represents an unconfirmed POST. Never store the ledger payload.
+        known[rid] = {"account_id": item["account_id"]}
+        persist()
+        try:
+            res = client.request("POST", "/api/v1/transactions", {"transaction": item["payload"]})
+        except SureApiError as e:
+            # A fresh request rejected before creation needs no recovery. A previous timeout still does.
+            if e.status in (401, 422) and (not prev or tx_id):
+                del known[rid]
+                persist()
+            raise
         recovered = getattr(client, "last_status", 0) == 200
         if recovered:
             res = client.request("PATCH", f"/api/v1/transactions/{res['id']}", {"transaction": patch_body(item)})
             stats["recovered"] += 1
         remember(rid, item, res["id"])
-        if moved:
+        if replacing:
             stats["updated"] += 1
         elif not recovered:
             stats["created"] += 1
@@ -202,7 +208,7 @@ def apply_changes(client, normalized: list[dict], known: dict[str, dict], *, pru
     if prune:
         stale = [rid for rid in known if rid not in seen]
         stats["prune_stale"] = stats["pruned"] + len(stale)  # entries pruned before a retry were stale too
-        if stale and not seen:
+        if stale and not normalized:
             stats["prune_blocked"] = True
             stats["prune_empty"] = True
             return stats
@@ -211,14 +217,16 @@ def apply_changes(client, normalized: list[dict], known: dict[str, dict], *, pru
             return stats
         for rid in stale:
             tx_id = known[rid].get("sure_tx_id")
-            if tx_id:
-                try:
-                    delete_tx(client, tx_id)
-                except RuntimeError as e:
-                    if is_http(e, 401):
-                        raise  # stale API key: let the caller re-authenticate instead of counting a failure
-                    stats["prune_failed"] += 1  # keep the mapping: next run retries, exit code reports it
-                    continue
+            if not tx_id:  # an unconfirmed POST cannot safely be declared deleted
+                stats["prune_failed"] += 1
+                continue
+            try:
+                delete_tx(client, tx_id)
+            except RuntimeError as e:
+                if is_http(e, 401):
+                    raise  # stale API key: let the caller re-authenticate instead of counting a failure
+                stats["prune_failed"] += 1  # keep the mapping: next run retries, exit code reports it
+                continue
             del known[rid]
             persist()
             written.add(rid)
@@ -230,8 +238,7 @@ def decide_exit(stats: dict, balance_ok: bool | None, invalid: int) -> int:
     """Exit code for a run: 4 prune failed, 3 prune blocked, 1 balance mismatch, 2 invalid Feishu records skipped, else 0.
 
     Prune problems win: they leave stale entries in Sure, so a balance mismatch is then expected
-    and must not hide the 3/4 that tells the operator what to do. A balance mismatch comes before invalid records:
-    those are left out of both the expected sums and Sure, so they never explain one, and 2 must not hide it.
+    and must not hide the 3/4 that tells the operator what to do. A balance mismatch comes before invalid records.
     report_exit names the mismatch whatever code wins. balance_ok is None when no finalize ran; invalid is the count of
     skipped_invalid.
     """
@@ -293,23 +300,20 @@ def map_tag_name(src: str) -> str:
 def normalize_record(record: dict, meta: dict) -> dict | None:
     if is_auto_transfer(record):
         return None
-    f = record.get("fields", {})
+    f = record.get("fields") or {}
     rid = record["record_id"]
     book = text(f.get("账本")).strip()
     if book not in ("生意", "生活"):
         return None
-    ts = f.get("时间")
-    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
-        return None
     try:
+        dt_local = local_time(f.get("时间"))
         amt = parse_amount(f.get("收支"))
     except ValueError:
         return None
     if amt == 0:
         return None
 
-    dt_local = dt.datetime.fromtimestamp(ts / 1000.0, TZ)
-    date_str = dt_local.strftime("%Y-%m-%d")
+    date_str = dt_local.date().isoformat()
     time_str = dt_local.strftime("%H:%M")
     raw_cat = text(f.get("分类")).strip()
     raw_ev = text(f.get("事件")).strip()

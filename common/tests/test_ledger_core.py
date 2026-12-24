@@ -65,6 +65,14 @@ class AutoTest(unittest.TestCase):
 
 
 class PlanTest(unittest.TestCase):
+    def test_life_rows_require_valid_month_and_amount(self):
+        case = next(c for c in CASES["plans"] if c["why"] == "invalid life amount")
+        self.assertTrue(case["error"])
+        life = case["records"][1]
+        for changes in ({}, {"收支": 1, "时间": None}, {"收支": 1, "月份": "2026/10"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                core.plan([dict(life, fields={**life["fields"], **changes})])
+
     def test_cases(self):
         for c in CASES["plans"]:
             with self.subTest(c["why"]):

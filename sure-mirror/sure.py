@@ -42,7 +42,7 @@ def run_rails_bootstrap(env_map: dict[str, str], mode: str, opening_date: str) -
         env={**os.environ, "SURE_ADMIN_PASSWORD": env_map["SURE_ADMIN_PASSWORD"]},
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"Sure rails bootstrap ({mode}) failed: rc={proc.returncode}\n{proc.stderr[-800:]}")
+        raise RuntimeError(f"Sure rails bootstrap ({mode}) failed: rc={proc.returncode}")
     for line in reversed(proc.stdout.splitlines()):
         if line.startswith("SURE_BOOTSTRAP_JSON:"):
             return json.loads(line.split("SURE_BOOTSTRAP_JSON:", 1)[1])
@@ -82,5 +82,5 @@ class SureApiClient:
                 raw = res.read()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
-            err_body = e.read().decode("utf-8", errors="replace")[:300]
-            raise SureApiError(e.code, f"Sure API {method} {path} HTTP {e.code}: {err_body}") from None
+            e.close()
+            raise SureApiError(e.code, f"Sure API {method} {path} HTTP {e.code}") from None
