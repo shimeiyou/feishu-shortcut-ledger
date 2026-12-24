@@ -9,7 +9,7 @@ SYNC_PY="${SCRIPT_DIR}/sync_feishu_to_sure.py"
 CONFIG_PY="${SCRIPT_DIR}/config.py"
 
 ensure_env() {
-  python3 -c "import sys; sys.path.insert(0, '${SCRIPT_DIR}'); import sync_feishu_to_sure as s; s.ensure_sure_env()"
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import sync_feishu_to_sure as s; s.ensure_sure_env()' "${SCRIPT_DIR}"
 }
 
 # cfg_get KEY [env_file]：env 文件中 KEY 的值，与同步器共用 config.py 的唯一解析器（末行生效，去掉包裹引号与行尾 " # 注释"）。

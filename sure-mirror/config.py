@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import secrets
 import sys
+import tempfile
 
 
 HOME = Path.home()
@@ -30,13 +31,16 @@ BOOTSTRAP_RB = MIRROR_DIR / "bootstrap_sure.rb"
 def atomic_write_0600(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(path.parent, 0o700)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(content)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(fd, 0o600)
+            f.write(content)
+            f.flush()
+            os.fsync(fd)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def env_value(raw: str) -> str:

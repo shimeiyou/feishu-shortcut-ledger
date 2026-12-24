@@ -32,7 +32,7 @@ import config
 from config import ensure_sure_env, load_state, save_state, save_sure_env
 from engine import (AUTO_REVIEW_EXIT, TZ, AutoTransferReview, apply_changes, auto_transfers_needing_review,
                     check_auto_transfers, decide_exit, delete_tx, is_auto_transfer, is_http, is_zero_amount, new_stats,
-                    normalize_record, parse_amount, prune_limit, report_auto_review, report_exit)
+                    local_time, normalize_record, parse_amount, prune_limit, report_auto_review, report_exit)
 from feishu import check_complete, fetch_feishu_records_readonly, load_feishu_config
 from sure import SureApiClient, SureApiError, run_rails_bootstrap
 
@@ -130,11 +130,12 @@ def _run_sync(args: argparse.Namespace) -> int:
 
     dates: list[dt.date] = []
     for r in raw_records:
-        ts = r.get("fields", {}).get("时间")
-        if not isinstance(ts, bool) and isinstance(ts, (int, float)):
-            dates.append(dt.datetime.fromtimestamp(ts / 1000.0, TZ).date())
+        try:
+            dates.append(local_time((r.get("fields") or {}).get("时间")).date())
+        except ValueError:
+            continue  # prepare reports the invalid row
     earliest = min(dates) if dates else dt.date(2026, 5, 1)
-    opening_date = (earliest - dt.timedelta(days=7)).strftime("%Y-%m-%d")
+    opening_date = dt.date.fromordinal(max(1, earliest.toordinal() - 7)).isoformat()
 
     state = load_state()
     known: dict[str, dict] = state.setdefault("records", {})
@@ -182,14 +183,17 @@ def _run_sync(args: argparse.Namespace) -> int:
 
     client, normalized, skipped_auto, skipped_zero, invalid_ids, expected_sums = prepare(meta)
 
+    present_ids = {r["record_id"] for r in raw_records}
+
     def persist() -> None:
+        state["pending_finalize"] = True
         save_state(state)
 
     stats, written = new_stats(), set()  # shared with the 401 retry so writes committed before it are not lost
 
     def apply(client, normalized: list[dict]) -> dict:
         return apply_changes(client, normalized, known, prune=args.prune, force_prune=args.force_prune, persist=persist,
-                             stats=stats, written=written)
+                             present_ids=present_ids, stats=stats, written=written)
 
     try:
         stats = apply(client, normalized)
@@ -205,18 +209,19 @@ def _run_sync(args: argparse.Namespace) -> int:
     created, updated, unchanged, pruned = (stats[k] for k in ("created", "updated", "unchanged", "pruned"))
     prune_blocked = stats["prune_blocked"]
 
-    # no save_state here: apply_changes persists after every write and bootstrap() saves its own meta
-    changed_total = created + updated + pruned + stats["recovered"]  # a recovered write still needs finalize
-
     ran_finalize = False
-    if changed_total > 0 or written or args.full_bootstrap:  # any Sure write or delete this run needs finalize
+    if args.full_bootstrap and not state.get("pending_finalize"):
+        persist()
+    if state.get("pending_finalize"):
         final_meta = run_rails_bootstrap(env_map, mode="finalize", opening_date=opening_date)
         _save_meta_to_state(state, final_meta, opening_date)
-        save_state(state)
         ran_finalize = True
         biz_diff = Decimal(final_meta["balances"]["生意"]).quantize(Decimal(".01")) - expected_sums["生意"]
         life_diff = Decimal(final_meta["balances"]["生活"]).quantize(Decimal(".01")) - expected_sums["生活"]
         balance_ok = biz_diff == Decimal("0.00") and life_diff == Decimal("0.00")
+        if balance_ok:
+            del state["pending_finalize"]
+        save_state(state)
         rc = decide_exit(stats, balance_ok, len(invalid_ids))
         summary = {
             "ok": rc == 0,

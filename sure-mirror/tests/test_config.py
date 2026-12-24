@@ -28,6 +28,26 @@ class ConfigGetTest(unittest.TestCase):
         self.dir = Path(d.name)
         self.path = self.dir / "sure-ledger.env"
 
+    def test_atomic_write_ignores_existing_temp_paths(self):
+        old = self.dir / (self.path.name + ".tmp")
+        sentinel = self.dir / "sentinel"
+        sentinel.write_text("untouched")
+        old.write_text("old")
+        old.chmod(0o644)
+        for symlink in (False, True):
+            if symlink:
+                old.unlink()
+                old.symlink_to(sentinel)
+            config.atomic_write_0600(self.path, "private")
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.path.read_text(), "private")
+            self.assertEqual(sentinel.read_text(), "untouched")
+        existing = self.dir / "existing"
+        existing.mkdir()
+        with self.assertRaises(OSError):
+            config.atomic_write_0600(existing, "private")
+        self.assertEqual(list(self.dir.glob("existing.*.tmp")), [])
+
     def test_matches_the_sync_parser(self):
         for line, want in test_sync.SureEnvTest.CASES:
             key = line.split("=", 1)[0]

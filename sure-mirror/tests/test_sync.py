@@ -103,7 +103,7 @@ class ApplyChangesTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             sync(sure, [item("a"), item("b")], known, saves=saves)
         restored = saves[-1]  # what survived on disk
-        self.assertEqual(set(restored), {"a"})
+        self.assertEqual(restored["b"], {"account_id": "A"})
         sure.post_budget = None
         stats, _ = sync(sure, [item("a"), item("b")], restored)
         self.assertEqual((stats["unchanged"], stats["created"]), (1, 1))
@@ -124,8 +124,8 @@ class ApplyChangesTest(unittest.TestCase):
         sure.post_budget = 0
         with self.assertRaises(RuntimeError):
             sync(sure, [item("a", fp="f2")], known, saves=saves)
-        self.assertNotIn("a", known)
-        self.assertNotIn("a", saves[-1])
+        self.assertEqual(known["a"], {"account_id": "A"})
+        self.assertEqual(saves[-1], known)
         sure.post_budget = None
         stats, _ = sync(sure, [item("a")], known)
         self.assertEqual((stats["created"], stats["unchanged"], len(sure.tx)), (1, 0, 1))
@@ -162,8 +162,8 @@ class ApplyChangesTest(unittest.TestCase):
         sure.post_budget = 0
         with self.assertRaises(RuntimeError):
             sync(sure, [item("a", account="B", fp="f2")], known, saves=saves)
-        self.assertNotIn("a", known)
-        self.assertNotIn("a", saves[-1])
+        self.assertEqual(known["a"], {"account_id": "B"})
+        self.assertEqual(saves[-1], known)
         self.assertEqual(sure.tx, {})
         sure.post_budget = None
         stats, _ = sync(sure, [item("a")], known)
@@ -176,12 +176,25 @@ class ApplyChangesTest(unittest.TestCase):
         sure.lose_post_response = True
         with self.assertRaises(TimeoutError):
             sync(sure, [item("a")], {}, saves=saves)
-        self.assertEqual((len(sure.tx), saves), (1, []))
+        self.assertEqual(len(sure.tx), 1)
         sure.lose_post_response = False
-        known = {}
+        known = saves[-1]
         stats, _ = sync(sure, [item("a", fp="f2", name="new")], known)
         self.assertEqual((len(sure.tx), stats["recovered"], stats["created"]), (1, 1, 0))
         self.assertEqual(sure.tx[known["a"]["sure_tx_id"]]["name"], "new")
+
+    def test_lost_post_then_account_move(self):
+        sure, saves = FakeSure(), []
+        sure.lose_post_response = True
+        with self.assertRaises(TimeoutError):
+            sync(sure, [item("a")], {}, saves=saves)
+        self.assertEqual(saves[-1], {"a": {"account_id": "A"}})
+        sure.lose_post_response = False
+        known = saves[-1]
+        stats, _ = sync(sure, [item("a", account="B", fp="f2")], known)
+        self.assertEqual(stats["updated"], 1)
+        self.assertEqual([t["account_id"] for t in sure.tx.values()], ["B"])
+        self.assertEqual(list(sure.tx), [known["a"]["sure_tx_id"]])
 
     def test_account_move_recovered_counts_as_update(self):
         sure, known = FakeSure(), {}
@@ -239,6 +252,13 @@ class PruneTest(unittest.TestCase):
         stats, _ = sync(self.sure, items[1:], self.known, prune=True)
         self.assertEqual(stats["pruned"], 1)
         self.assertNotIn(tx, self.sure.tx)
+
+    def test_unconfirmed_post_cannot_be_counted_as_pruned(self):
+        items = self.seed(1)
+        self.known["pending"] = {"account_id": "A"}
+        stats, _ = sync(self.sure, items, self.known, prune=True)
+        self.assertEqual((stats["pruned"], stats["prune_failed"]), (0, 1))
+        self.assertIn("pending", self.known)
 
     def test_prune_401_propagates(self):
         # regression: a stale API key during prune was counted as prune_failed and never re-authenticated
@@ -439,9 +459,13 @@ class RunSyncHarness(unittest.TestCase):
     """Drives _run_sync end to end with Feishu, Rails bootstrap, state files and the Sure client all faked."""
 
     def run_sync(self, sure, records, known=None, *, key="k2", balances=("120.00", "0.00"), prune=False, full=False,
-                 force=False, on_boot=None):
+                 force=False, on_boot=None, state=None):
         args = argparse.Namespace(from_snapshot=None, prune=prune, force_prune=force, full_bootstrap=full)
-        state = {"records": dict(known or {}), "meta": dict(META)}
+        if state is None:
+            state = {"records": dict(known or {}), "meta": dict(META)}
+
+        def save(current):
+            self.saved = json.loads(json.dumps(current))
         self.modes = []
 
         def boot(env_map, mode, opening_date):
@@ -450,6 +474,8 @@ class RunSyncHarness(unittest.TestCase):
                 if on_boot:
                     on_boot()
                 return dict(META)
+            if balances is None:
+                raise RuntimeError("finalize failed")
             return dict(META, balances={"生意": balances[0], "生活": balances[1]}, tx_counts={}, locale="zh-CN")
 
         def client(base_url, api_key):
@@ -462,7 +488,7 @@ class RunSyncHarness(unittest.TestCase):
             mock.patch.object(s, "fetch_feishu_records_readonly", return_value=records),
             mock.patch.object(s, "load_state", return_value=state),
             mock.patch.object(s, "_meta_cache_valid", return_value=True),
-            mock.patch.object(s, "save_state"),
+            mock.patch.object(s, "save_state", side_effect=save),
             mock.patch.object(s, "save_sure_env"),
             mock.patch.object(s, "run_rails_bootstrap", side_effect=boot),
             mock.patch.object(s, "SureApiClient", side_effect=client),
@@ -537,6 +563,18 @@ class ExitCodeTest(RunSyncHarness):
                 if label == "only invalid rows":
                     self.assertIn("bad1", err)
                     self.assertNotIn("memo-x", err)
+
+    def test_finalize_retries_until_balances_match(self):
+        sure = KeyedSure()
+        with self.assertRaisesRegex(RuntimeError, "finalize failed"):
+            self.run_sync(sure, [REC], balances=None)
+        for balances, expected in [(("0", "0"), 1), (("0", "0"), 1), (("120", "0"), 0)]:
+            self.assertTrue(self.saved["pending_finalize"])
+            rc, summary, _ = self.run_sync(sure, [REC], state=self.saved, balances=balances)
+            self.assertEqual((rc, summary["unchanged"], self.modes), (expected, 1, ["finalize"]))
+        self.assertFalse(self.saved.get("pending_finalize"))
+        self.run_sync(sure, [REC], state=self.saved)
+        self.assertEqual(self.modes, [])
 
     def test_balance_mismatch_exits_1(self):
         rc, summary, err = self.run_sync(KeyedSure(), [REC], balances=("100.00", "0.00"))
@@ -638,6 +676,21 @@ class NormalizeTest(unittest.TestCase):
 
 
 class SureErrorTest(unittest.TestCase):
+    def test_error_output_excludes_response_and_rails_stderr(self):
+        memo = "private-memo-sentinel"
+        err = urllib.error.HTTPError("http://x/p", 422, memo, {}, io.BytesIO(memo.encode()))
+        done = subprocess.CompletedProcess([], 1, stdout=memo, stderr=memo)
+        env = {"SURE_ADMIN_EMAIL": "admin@example.invalid", "SURE_ADMIN_PASSWORD": "dummy"}
+        out = io.StringIO()
+        with (contextlib.redirect_stdout(out), contextlib.redirect_stderr(out),
+              mock.patch.object(sure_api.urllib.request, "urlopen", side_effect=err),
+              mock.patch.object(sure_api.subprocess, "run", return_value=done)):
+            with self.assertRaisesRegex(s.SureApiError, "POST /p HTTP 422") as api:
+                s.SureApiClient("http://x", "k").request("POST", "/p", {})
+            with self.assertRaisesRegex(RuntimeError, "rc=1") as rails:
+                sure_api.run_rails_bootstrap(env, "finalize", "2026-05-01")
+        self.assertNotIn(memo, out.getvalue() + str(api.exception) + str(rails.exception))
+
     def test_status_comes_from_http_code_not_body(self):
         # regression: is_http substring-matched the message, so a body quoting "HTTP 404:" looked like a 404
         err = urllib.error.HTTPError("http://x/api", 500, "boom", {}, io.BytesIO(b"upstream said HTTP 404: gone"))
@@ -768,6 +821,33 @@ def row(rid, **over):
 
 class InvalidRecordTest(RunSyncHarness):
     """Rows normalize_record cannot map make the run exit 2, named by record_id only; zero amounts are not invalid."""
+
+    def test_prune_keeps_present_invalid_record(self):
+        sure = KeyedSure()
+        self.assertEqual(self.run_sync(sure, [REC, row("r2")], balances=("125", "0"))[0], 0)
+        before = dict(sure.tx)
+        rc, summary, _ = self.run_sync(sure, [REC, row("r2", 时间=None)], state=self.saved, prune=True)
+        self.assertEqual((rc, summary["pruned"], summary["skipped_invalid"]), (2, 0, 1))
+        self.assertEqual(sure.tx, before)
+
+    def test_zero_requires_valid_book_and_time(self):
+        bad = [row("a", 收支=0, 账本="其他"), row("b", 收支=0, 时间=None), row("c", 收支=0, 时间=1e20)]
+        rc, summary, _ = self.run_sync(KeyedSure(), [REC, *bad])
+        self.assertEqual((rc, summary["skipped_invalid"], summary["skipped_zero_amount"]), (2, 3, 0))
+
+    def test_amount_bounds_and_syntax(self):
+        values = [1e26, "1e2", "+5", "90071992547409.92"]
+        for value in values:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                s.parse_amount(value)
+        rc, summary, _ = self.run_sync(KeyedSure(), [REC] + [row(str(i), 收支=v) for i, v in enumerate(values)])
+        self.assertEqual((rc, summary["skipped_invalid"]), (2, len(values)))
+
+    def test_bad_timestamps_and_null_fields_are_isolated(self):
+        bad = [row(str(i), 时间=v) for i, v in enumerate((1e20, float("nan"), float("inf"), True, 10**400))]
+        bad.append({"record_id": "empty", "fields": None})
+        rc, summary, _ = self.run_sync(KeyedSure(), [REC, *bad])
+        self.assertEqual((rc, summary["skipped_invalid"], summary["created"]), (2, len(bad), 1))
 
     def test_invalid_rows_exit_2_naming_only_record_ids(self):
         bad = [row("bad1", 收支="1.005"), row("bad2", 账本="其他"), row("bad3", 时间=None)]

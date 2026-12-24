@@ -43,15 +43,21 @@ def amount(v) -> Decimal:
     return (Decimal(cents(v)) / 100).quantize(Decimal(".01"))
 
 
-def month(fields: dict) -> str:
-    """Asia/Shanghai yyyy/MM of 时间 (epoch ms). A non-empty 月份 formula must agree with it."""
-    ts = fields.get("时间")
-    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or (isinstance(ts, float) and not math.isfinite(ts)):
+def local_time(ts) -> dt.datetime:
+    """Convert epoch milliseconds to ledger time, raising ValueError for unusable dates."""
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
         raise ValueError("Missing or invalid timestamp")
     try:
-        m = dt.datetime.fromtimestamp(ts / 1000, TZ).strftime("%Y/%m")
+        if not math.isfinite(ts):
+            raise ValueError
+        return dt.datetime.fromtimestamp(ts / 1000, TZ)
     except (OverflowError, OSError, ValueError):
         raise ValueError("Timestamp out of range") from None
+
+
+def month(fields: dict) -> str:
+    """Asia/Shanghai yyyy/MM of 时间 (epoch ms). A non-empty 月份 formula must agree with it."""
+    m = local_time(fields.get("时间")).strftime("%Y/%m")
     formula = text(fields.get("月份"))
     if formula and formula != m:
         raise ValueError("Month formula differs from timestamp")
@@ -83,14 +89,18 @@ def auto_month(record: dict) -> str | None:
 def plan(rows: list[dict]) -> list[dict]:
     """Each month's 生意 net against its transfer row: [{month, record_id, before, after}] in cents, months sorted.
 
-    record_id and before are None when the month has no transfer row yet. Raises on an invalid 生意 amount or date and on
+    record_id and before are None when the month has no transfer row yet. Raises on an invalid 生意 or 生活 amount or date and on
     a malformed, ambiguous or duplicate transfer row, so nothing is planned from a ledger that needs review.
     """
     nets: dict[str, int] = {}
     autos: dict[str, dict] = {}
     for r in rows:
         f = r.get("fields") or {}
-        if text(f.get("账本")) == "生意":
+        book = text(f.get("账本"))
+        if book == "生活":
+            month(f)
+            cents(f.get("收支"))
+        if book == "生意":
             m = month(f)
             nets[m] = nets.get(m, 0) + cents(f.get("收支"))
             if abs(nets[m]) > MAX_CENTS:

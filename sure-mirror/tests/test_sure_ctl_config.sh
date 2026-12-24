@@ -19,6 +19,13 @@ fail=0
 ok() { pass=$((pass + 1)); echo "PASS  $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL  $1${2:+ ($2)}"; }
 
+quoted_dir="${TMP}/mirror's directory"
+if ln -s "${SCRIPT_DIR}" "${quoted_dir}" && SCRIPT_DIR="${quoted_dir}" ensure_env && [[ -s "${HOME}/.config/sure-ledger.env" ]]; then
+  ok "ensure_env accepts a single quote in SCRIPT_DIR"
+else
+  bad "ensure_env accepts a single quote in SCRIPT_DIR"
+fi
+
 # sync_value <key>：同步器 ensure_sure_env 读到的值（它会补默认值并回写 env 文件）
 sync_value() {
   python3 - "${SCRIPT_DIR}" "${ENV_FILE}" "$1" <<'EOF'
