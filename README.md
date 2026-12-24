@@ -13,6 +13,8 @@
 | 截图识别、金额修改、分类、写入飞书 | 必须 | iPhone + 飞书 |
 | 生意月净结余自动计入生活账本 | 可选 | 自己的 Google Apps Script，每天一次 |
 | Google Sheets 单向备份 | **可选，默认关闭** | 单独安装备份模块后，使用同一个每日任务 |
+| 本地只读对账与 `0600` JSON 快照 | 可选 | 本机 Python（`tools/ledger-reconcile.py`），只读飞书 |
+| 本地 Sure 可视化镜像 | 可选 | 本机 Docker（[sure-mirror](sure-mirror/README.md)），只读飞书 |
 
 不使用 Google 也能直接记账。飞书的收入、支出和月份由公式计算；**跨账本月结余行需要另外配置刷新任务，不是公式自动生成**。也可以只看原始交易，不启用联动。
 
@@ -64,6 +66,10 @@ node tools/init-bitable.mjs --apply
 
 需要另存一份流水时，再按[Sheets 备份指南](docs/06-optional-google-sheets.md)添加模块。不配置这一项不会影响手机记账或月结余刷新。
 
+### 5. 可选：本地对账、私有快照与 Sure 可视化镜像
+
+需要在本机保留 `0600` JSON 快照、只读预览月结余差异，或用 Docker 部署本地 **Sure** 财务看板（净值曲线、桑基图、分类占比，自动排除 `自动联动` 避免双计），按[本地对账与备份指南](docs/08-local-reconcile-and-backup.md)和 [Sure 镜像说明](sure-mirror/README.md)配置。所有本地工具均严格只读飞书。
+
 ## 统计口径
 
 `收支`：收入为正，支出为负。自动月结余是内部流转，不是又赚了一笔钱。
@@ -86,6 +92,10 @@ Python 3.10+，无需第三方依赖：
 ```bash
 python3 tools/build-shortcut.py
 python3 -m unittest discover -s tests -p 'test_*.py'
+python3 -m unittest discover -s common/tests -p 'test_*.py'
+python3 -m unittest discover -s tools/tests -p 'test_*.py'
+python3 -m unittest discover -s sure-mirror/tests -p 'test_*.py'
+for f in sure-mirror/tests/test_sure_ctl_*.sh; do bash "$f"; done
 node tests/cloud.cjs
 node tests/init.mjs
 python3 tools/check-public.py

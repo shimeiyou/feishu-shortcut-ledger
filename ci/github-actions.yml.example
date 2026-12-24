@@ -16,6 +16,10 @@ jobs:
       - run: python3 tools/build-shortcut.py
       - run: git diff --exit-code -- shortcuts/Feishu-Unified-Ledger-Unsigned.shortcut
       - run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - run: python3 -m unittest discover -s common/tests -p 'test_*.py' -v
+      - run: python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
+      - run: python3 -m unittest discover -s sure-mirror/tests -p 'test_*.py' -v
+      - run: for f in sure-mirror/tests/test_sure_ctl_*.sh; do bash "$f"; done
       - run: node tests/cloud.cjs
       - run: node tests/init.mjs
       - run: python3 tools/check-public.py

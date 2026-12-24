@@ -1,0 +1,108 @@
+name: sure-ledger
+
+# 镜像按 tag@digest 锁定，便于可复现部署；可通过 SURE_IMAGE 环境变量临时覆盖 Sure 镜像。
+
+# web 与 worker 共用同一 Sure 镜像，只在这里改。
+x-sure-image: &sure_image ${SURE_IMAGE:-ghcr.io/we-promise/sure:v0.7.6-hotfix.2@sha256:08f4fb26cedd0e5743792178ee744c1ea8b3ccd8cd9da1941ffc3ba7ef16ae6c}
+
+x-db-env: &db_env
+  POSTGRES_USER: ${POSTGRES_USER:-sure_user}
+  POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?请在 ~/.config/sure-ledger.env 中设置 POSTGRES_PASSWORD}"
+  POSTGRES_DB: ${POSTGRES_DB:-sure_production}
+
+x-rails-env: &rails_env
+  <<: *db_env
+  SECRET_KEY_BASE: "${SECRET_KEY_BASE:?请在 ~/.config/sure-ledger.env 中设置 SECRET_KEY_BASE}"
+  SELF_HOSTED: "true"
+  RAILS_FORCE_SSL: "false"
+  RAILS_ASSUME_SSL: "false"
+  DB_HOST: db
+  DB_PORT: 5432
+  REDIS_URL: redis://redis:6379/1
+  # 本地单用户轻量化内存调优（WEB_CONCURRENCY=0 为 Puma 单进程模式，相比集群模式省 ~250MB）
+  WEB_CONCURRENCY: ${WEB_CONCURRENCY:-0}
+  RAILS_MAX_THREADS: ${RAILS_MAX_THREADS:-2}
+  MALLOC_ARENA_MAX: ${MALLOC_ARENA_MAX:-2}
+
+services:
+  web:
+    image: *sure_image
+    volumes:
+      - app-storage:/rails/storage
+    ports:
+      # 只绑本机回环：本机浏览器、可选私网反代和同步器都走这里。
+      # Docker 端口映射会绕过 ufw/nftables，绑定地址就是唯一闸门；局域网直连见 compose.lan.yml。
+      - "127.0.0.1:${SURE_PORT:-3000}:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    environment:
+      <<: *rails_env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/up >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 25s
+    networks:
+      - sure_net
+
+  worker:
+    image: *sure_image
+    command: bundle exec sidekiq -c ${SIDEKIQ_CONCURRENCY:-1}
+    volumes:
+      - app-storage:/rails/storage
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *rails_env
+    networks:
+      - sure_net
+
+  db:
+    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    restart: unless-stopped
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    environment:
+      <<: *db_env
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sure_net
+
+  redis:
+    image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sure_net
+
+volumes:
+  app-storage:
+  postgres-data:
+  redis-data:
+
+networks:
+  sure_net:
+    driver: bridge

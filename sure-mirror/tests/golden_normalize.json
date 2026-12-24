@@ -1,0 +1,409 @@
+{
+ "_comment": "Synthetic records only. See test_golden.py before editing.",
+ "meta": {
+  "accounts": {
+   "生意": "acc-biz",
+   "生活": "acc-life"
+  },
+  "categories": {
+   "项目收入": "cat-00",
+   "服务收入": "cat-01",
+   "生意其他收入": "cat-02",
+   "生活收入": "cat-03",
+   "采购原料": "cat-04",
+   "设备工具": "cat-05",
+   "场地房租": "cat-06",
+   "差旅交通": "cat-07",
+   "外包服务": "cat-08",
+   "生意其他": "cat-09",
+   "餐饮": "cat-10",
+   "日常": "cat-11",
+   "购物": "cat-12",
+   "居住": "cat-13",
+   "交通": "cat-14",
+   "医疗": "cat-15",
+   "数码": "cat-16",
+   "生活其他": "cat-17"
+  },
+  "tags": {
+   "快捷指令": "tag-sc",
+   "历史迁移": "tag-mig",
+   "手工补录": "tag-man"
+  }
+ },
+ "cases": [
+  {
+   "why": "int amount, biz income, 快捷指令",
+   "record": {
+    "record_id": "g01",
+    "fields": {
+     "账本": "生意",
+     "时间": 1793701800000,
+     "收支": 120,
+     "分类": "项目收入",
+     "来源": "快捷指令",
+     "事件": "项目回款"
+    }
+   },
+   "expected": {
+    "record_id": "g01",
+    "book": "生意",
+    "signed_amount": "120.00",
+    "date": "2026-11-03",
+    "fingerprint": "99b5f932f484a9e1ff7eecb2565a9ecaf5f325e03324d210f1b1cf9f9fd120de",
+    "account_id": "acc-biz",
+    "payload": {
+     "account_id": "acc-biz",
+     "date": "2026-11-03",
+     "amount": 120.0,
+     "currency": "CNY",
+     "name": "项目回款",
+     "nature": "income",
+     "category_id": "cat-00",
+     "tag_ids": [
+      "tag-sc"
+     ],
+     "notes": "时间 18:30 · 飞书分类:项目收入 · 来源:快捷指令 · ID:g01",
+     "external_id": "g01",
+     "source": "feishu_ledger",
+     "user_modified": true
+    }
+   }
+  },
+  {
+   "why": "string amount, list-of-text 事件, last millisecond of a month",
+   "record": {
+    "record_id": "g02",
+    "fields": {
+     "账本": "生意",
+     "时间": 1796054399999,
+     "收支": "-38.90",
+     "分类": "采购原料",
+     "来源": "快捷指令",
+     "事件": [
+      {
+       "text": "采购耗材",
+       "type": "text"
+      }
+     ]
+    }
+   },
+   "expected": {
+    "record_id": "g02",
+    "book": "生意",
+    "signed_amount": "-38.90",
+    "date": "2026-11-30",
+    "fingerprint": "b15c38fc06a2506916a7fc0a30c4d96607cad4e333d6503c9abbc8f62b601c9f",
+    "account_id": "acc-biz",
+    "payload": {
+     "account_id": "acc-biz",
+     "date": "2026-11-30",
+     "amount": 38.9,
+     "currency": "CNY",
+     "name": "采购耗材",
+     "nature": "expense",
+     "category_id": "cat-04",
+     "tag_ids": [
+      "tag-sc"
+     ],
+     "notes": "时间 23:59 · 飞书分类:采购原料 · 来源:快捷指令 · ID:g02",
+     "external_id": "g02",
+     "source": "feishu_ledger",
+     "user_modified": true
+    }
+   }
+  },
+  {
+   "why": "float amount, unknown biz category, empty 来源/事件, first minute of a month",
+   "record": {
+    "record_id": "g03",
+    "fields": {
+     "账本": "生意",
+     "时间": 1796054400000,
+     "收支": -12.5,
+     "分类": "其他",
+     "来源": "",
+     "事件": ""
+    }
+   },
+   "expected": {
+    "record_id": "g03",
+    "book": "生意",
+    "signed_amount": "-12.50",
+    "date": "2026-12-01",
+    "fingerprint": "ff6ae96f4f73795de0c8f90e81406df8828d8e101cc92affaa9945a4dfe8df50",
+    "account_id": "acc-biz",
+    "payload": {
+     "account_id": "acc-biz",
+     "date": "2026-12-01",
+     "amount": 12.5,
+     "currency": "CNY",
+     "name": "其他",
+     "nature": "expense",
+     "category_id": "cat-09",
+     "tag_ids": [
+      "tag-man"
+     ],
+     "notes": "时间 00:00 · 飞书分类:其他 · 来源:手工 · ID:g03",
+     "external_id": "g03",
+     "source": "feishu_ledger",
+     "user_modified": true
+    }
+   }
+  },
+  {
+   "why": "string amount without cents, empty category, 历史迁移",
+   "record": {
+    "record_id": "g04",
+    "fields": {
+     "账本": "生意",
+     "时间": 1792026300000,
+     "收支": "88.8",
+     "分类": "",
+     "来源": "历史迁移"
+    }
+   },
+   "expected": {
+    "record_id": "g04",
+    "book": "生意",
+    "signed_amount": "88.80",
+    "date": "2026-10-15",
+    "fingerprint": "af6c38bc456d3e8fcd76d9ef8a86979bb3f67ce6e4f621e8cf12364979974ee0",
+    "account_id": "acc-biz",
+    "payload": {
+     "account_id": "acc-biz",
+     "date": "2026-10-15",
+     "amount": 88.8,
+     "currency": "CNY",
+     "name": "项目收入",
+     "nature": "income",
+     "category_id": "cat-00",
+     "tag_ids": [
+      "tag-mig"
+     ],
+     "notes": "时间 09:05 · 飞书分类:未填 · 来源:历史迁移 · ID:g04",
+     "external_id": "g04",
+     "source": "feishu_ledger",
+     "user_modified": true
+    }
+   }
+  },
+  {
+   "why": "float timestamp, non-primary biz income, 手工 source",
+   "record": {
+    "record_id": "g05",
+    "fields": {
+     "账本": "生意",
+     "时间": 1792112700000.0,
+     "收支": 66.6,
+     "分类": "退款",
+     "来源": "手工",
+     "事件": "退押金"
+    }
+   },
+   "expected": {
+    "record_id": "g05",
+    "book": "生意",
+    "signed_amount": "66.60",
+    "date": "2026-10-16",
+    "fingerprint": "7ba3ee2aa791d15c95467e09f1f9e5bef0a9e7ebfa8e6bca79068a55818c2397",
+    "account_id": "acc-biz",
+    "payload": {
+     "account_id": "acc-biz",
+     "date": "2026-10-16",
+     "amount": 66.6,
+     "currency": "CNY",
+     "name": "退押金",
+     "nature": "income",
+     "category_id": "cat-02",
+     "tag_ids": [
+      "tag-man"
+     ],
+     "notes": "时间 09:05 · 飞书分类:退款 · 来源:手工 · ID:g05",
+     "external_id": "g05",
+     "source": "feishu_ledger",
+     "user_modified": true
+    }
+   }
+  },
+  {
+   "why": "life income",
+   "record": {
+    "record_id": "g06",
+    "fields": {
+     "账本": "生活",
+     "时间": 1788235200000,
+     "收支": 5000,
+     "分类": "其他",
+     "来源": "历史迁移",
+     "事件": "工资"
+    }
+   },
+   "expected": {
+    "record_id": "g06",
+    "book": "生活",
+    "signed_amount": "5000.00",
+    "date": "2026-09-01",
+    "fingerprint": "31d853278a7af0d0d21d23f16bbe3dd576717a838f72b0477922b82da070bf76",
+    "account_id": "acc-life",
+    "payload": {
+     "account_id": "acc-life",
+     "date": "2026-09-01",
+     "amount": 5000.0,
+     "currency": "CNY",
+     "name": "工资",
+     "nature": "income",
+     "category_id": "cat-03",
+     "tag_ids": [
+      "tag-mig"
+     ],
+     "notes": "时间 12:00 · 飞书分类:其他 · 来源:历史迁移 · ID:g06",
+     "external_id": "g06",
+     "source": "feishu_ledger",
+     "user_modified": true
+    }
+   }
+  },
+  {
+   "why": "padded 来源, sub-second timestamp",
+   "record": {
+    "record_id": "g07",
+    "fields": {
+     "账本": "生活",
+     "时间": 1795147260500,
+     "收支": -23.45,
+     "分类": "餐饮",
+     "来源": " 快捷指令 ",
+     "事件": "午饭"
+    }
+   },
+   "expected": {
+    "record_id": "g07",
+    "book": "生活",
+    "signed_amount": "-23.45",
+    "date": "2026-11-20",
+    "fingerprint": "5bb2c98adda1c7755cf1fefa194eef7b16608abfac8579a9871bb5c038bc0679",
+    "account_id": "acc-life",
+    "payload": {
+     "account_id": "acc-life",
+     "date": "2026-11-20",
+     "amount": 23.45,
+     "currency": "CNY",
+     "name": "午饭",
+     "nature": "expense",
+     "category_id": "cat-10",
+     "tag_ids": [
+      "tag-sc"
+     ],
+     "notes": "时间 12:01 · 飞书分类:餐饮 · 来源:快捷指令 · ID:g07",
+     "external_id": "g07",
+     "source": "feishu_ledger",
+     "user_modified": true
+    }
+   }
+  },
+  {
+   "why": "padded 账本, dict 事件, null 来源, unknown life category",
+   "record": {
+    "record_id": "g08",
+    "fields": {
+     "账本": " 生活 ",
+     "时间": 1795219200000,
+     "收支": -9.9,
+     "分类": "宠物",
+     "来源": null,
+     "事件": {
+      "text": "猫粮"
+     }
+    }
+   },
+   "expected": {
+    "record_id": "g08",
+    "book": "生活",
+    "signed_amount": "-9.90",
+    "date": "2026-11-21",
+    "fingerprint": "064c5eb215efaa63f027d5a6511ac7073d11c52096bf1e2627f005e77327d459",
+    "account_id": "acc-life",
+    "payload": {
+     "account_id": "acc-life",
+     "date": "2026-11-21",
+     "amount": 9.9,
+     "currency": "CNY",
+     "name": "猫粮",
+     "nature": "expense",
+     "category_id": "cat-17",
+     "tag_ids": [
+      "tag-man"
+     ],
+     "notes": "时间 08:00 · 飞书分类:宠物 · 来源:手工 · ID:g08",
+     "external_id": "g08",
+     "source": "feishu_ledger",
+     "user_modified": true
+    }
+   }
+  },
+  {
+   "why": "well-formed 自动联动 row: not mirrored",
+   "record": {
+    "record_id": "g09",
+    "fields": {
+     "账本": "生活",
+     "时间": 1793505600000,
+     "收支": -300,
+     "分类": "生意结余",
+     "来源": "自动联动",
+     "事件": "2026/11 生意净结余（自动联动）"
+    }
+   },
+   "expected": null
+  },
+  {
+   "why": "zero amount: skipped",
+   "record": {
+    "record_id": "g10",
+    "fields": {
+     "账本": "生意",
+     "时间": 1793592000000,
+     "收支": 0,
+     "分类": "项目收入"
+    }
+   },
+   "expected": null
+  },
+  {
+   "why": "unknown 账本: skipped",
+   "record": {
+    "record_id": "g11",
+    "fields": {
+     "账本": "其他",
+     "时间": 1793592000000,
+     "收支": 10
+    }
+   },
+   "expected": null
+  },
+  {
+   "why": "missing 时间: skipped",
+   "record": {
+    "record_id": "g12",
+    "fields": {
+     "账本": "生意",
+     "收支": 10
+    }
+   },
+   "expected": null
+  },
+  {
+   "why": "three decimals: skipped",
+   "record": {
+    "record_id": "g13",
+    "fields": {
+     "账本": "生意",
+     "时间": 1793592000000,
+     "收支": "1.005"
+    }
+   },
+   "expected": null
+  }
+ ]
+}

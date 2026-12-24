@@ -1,0 +1,13 @@
+[Unit]
+Description=Sync Feishu unified ledger (read-only) to local Sure mirror
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/sure-ctl sync --prune
+TimeoutStartSec=300
+UMask=0077
+NoNewPrivileges=yes
+StandardOutput=journal
+StandardError=journal

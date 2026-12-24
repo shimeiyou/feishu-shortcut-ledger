@@ -1,0 +1,6 @@
+# 可选：局域网直连 Sure。仅当 ~/.config/sure-ledger.env 设置了 SURE_LAN_BIND（如 192.168.1.100）时由 sure-ctl 叠加。
+# Docker 端口映射会绕过 ufw/nftables，绑定地址就是唯一闸门：只填局域网网卡 IP，不要填 0.0.0.0。
+services:
+  web:
+    ports:
+      - "${SURE_LAN_BIND:?请在 ~/.config/sure-ledger.env 中设置 SURE_LAN_BIND}:${SURE_PORT:-3000}:3000"
