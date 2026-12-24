@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly sync of Feishu unified ledger to local Sure mirror
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

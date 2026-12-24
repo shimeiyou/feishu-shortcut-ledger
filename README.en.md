@@ -13,6 +13,8 @@ This is a reusable template with no author's credentials, table IDs or server de
 | OCR, editable amount, categories, checked Feishu write | Yes | iPhone + Feishu |
 | Monthly business-to-life net transfer | Optional | Your Apps Script project, once daily |
 | Google Sheets backup | **Optional, disabled by default** | Separate module in that project |
+| Local read-only reconciliation & `0600` JSON snapshots | Optional | Local Python (`tools/ledger-reconcile.py`), read-only on Feishu |
+| Local Sure visualization mirror | Optional | Local Docker ([sure-mirror](sure-mirror/README.md)), read-only on Feishu |
 
 Google is not required for recording transactions. Formula columns update in Feishu. Monthly transfer **rows** require the separate scheduled reconciler; the Shortcut does not update them.
 
@@ -23,6 +25,7 @@ Google is not required for recording transactions. Formula columns update in Fei
 3. Download [the signed public template](shortcuts/飞书一体账本-通用版.shortcut), open it in Shortcuts and enter your App ID, App Secret and the **one** record endpoint: `https://open.feishu.cn/open-apis/bitable/v1/apps/YOUR_BITABLE_APP_TOKEN/tables/YOUR_TABLE_ID/records`.
 4. Test all four branches, amount edits and failure handling with small test entries before enabling Back Tap. See [iPhone guide](docs/03-iphone-shortcut-guide.md).
 5. Optional: [daily cloud reconciliation](docs/05-cloud-daily-sync.md), then [optional Sheets backup](docs/06-optional-google-sheets.md). No public Web App deployment or always-on personal computer is required.
+6. Optional: [local read-only reconciliation, `0600` JSON snapshots, and local Sure Docker mirror](docs/08-local-reconcile-and-backup.md) ([sure-mirror guide](sure-mirror/README.md)). All local tools are strictly read-only against Feishu.
 
 The current signed artifact has an [auditable XML source](shortcuts/Feishu-Unified-Ledger-Unsigned.shortcut) and [signing receipt](shortcuts/signing-receipt.json). Signing does not establish iPhone compatibility; this generalized build still needs device/deployment acceptance testing.
 
@@ -41,6 +44,10 @@ Python 3.10+ and Node.js 18+, no third-party packages:
 ```bash
 python3 tools/build-shortcut.py
 python3 -m unittest discover -s tests -p 'test_*.py'
+python3 -m unittest discover -s common/tests -p 'test_*.py'
+python3 -m unittest discover -s tools/tests -p 'test_*.py'
+python3 -m unittest discover -s sure-mirror/tests -p 'test_*.py'
+for f in sure-mirror/tests/test_sure_ctl_*.sh; do bash "$f"; done
 node tests/cloud.cjs
 node tests/init.mjs
 python3 tools/check-public.py
