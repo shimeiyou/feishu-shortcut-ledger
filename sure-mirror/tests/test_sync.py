@@ -822,6 +822,25 @@ def row(rid, **over):
 class InvalidRecordTest(RunSyncHarness):
     """Rows normalize_record cannot map make the run exit 2, named by record_id only; zero amounts are not invalid."""
 
+    def test_prune_removes_zeroed_and_automatic_rows(self):
+        for excluded in (row("r2", 收支=0), auto_row("r2", 收支=120)):
+            with self.subTest(excluded=excluded):
+                sure = KeyedSure()
+                self.assertEqual(self.run_sync(sure, [REC, row("r2")], balances=("125", "0"))[0], 0)
+                rc, summary, _ = self.run_sync(sure, [REC, excluded], state=self.saved, prune=True)
+                self.assertEqual((rc, summary["pruned"]), (0, 1))
+                self.assertIs(summary["balance_ok"], True)
+                self.assertEqual([(t["external_id"], t["amount"]) for t in sure.tx.values()], [("rec1", 120)])
+                self.assertNotIn("r2", self.saved["records"])
+
+    def test_prune_refuses_to_remove_only_zeroed_row(self):
+        sure = KeyedSure()
+        self.assertEqual(self.run_sync(sure, [REC])[0], 0)
+        before = dict(sure.tx)
+        rc, summary, _ = self.run_sync(sure, [row("rec1", 收支=0)], state=self.saved, prune=True)
+        self.assertEqual((rc, summary["prune_blocked"], summary["pruned"]), (3, True, 0))
+        self.assertEqual(sure.tx, before)
+
     def test_prune_keeps_present_invalid_record(self):
         sure = KeyedSure()
         self.assertEqual(self.run_sync(sure, [REC, row("r2")], balances=("125", "0"))[0], 0)

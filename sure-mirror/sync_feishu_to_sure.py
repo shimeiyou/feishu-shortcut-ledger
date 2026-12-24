@@ -183,8 +183,6 @@ def _run_sync(args: argparse.Namespace) -> int:
 
     client, normalized, skipped_auto, skipped_zero, invalid_ids, expected_sums = prepare(meta)
 
-    present_ids = {r["record_id"] for r in raw_records}
-
     def persist() -> None:
         state["pending_finalize"] = True
         save_state(state)
@@ -193,7 +191,7 @@ def _run_sync(args: argparse.Namespace) -> int:
 
     def apply(client, normalized: list[dict]) -> dict:
         return apply_changes(client, normalized, known, prune=args.prune, force_prune=args.force_prune, persist=persist,
-                             present_ids=present_ids, stats=stats, written=written)
+                             present_ids=set(invalid_ids), stats=stats, written=written)
 
     try:
         stats = apply(client, normalized)
